@@ -63,6 +63,23 @@ describe CloudConvert::Client, :unit do
       stub_request(:get, "https://storage.cloudconvert.com/file.mp4").to_return(body: "video content")
       expect(cloudconvert.download("https://storage.cloudconvert.com/file.mp4")).to be_a Tempfile
     end
+
+    it "sends the SDK user agent along with custom headers" do
+      stub = stub_request(:get, "https://storage.cloudconvert.com/file.mp4")
+        .with(headers: { "User-Agent" => CloudConvert::USER_AGENT, "X-Custom" => "value" })
+        .to_return(body: "video content")
+      cloudconvert.download("https://storage.cloudconvert.com/file.mp4", headers: { "X-Custom" => "value" })
+      expect(stub).to have_been_requested
+    end
+
+    it "downloads the file to the given destination" do
+      stub_request(:get, "https://storage.cloudconvert.com/file.mp4").to_return(body: "video content")
+      Dir.mktmpdir do |dir|
+        destination = File.join(dir, "file.mp4")
+        cloudconvert.download("https://storage.cloudconvert.com/file.mp4", destination: destination)
+        expect(File.read(destination)).to eq "video content"
+      end
+    end
   end
 
   describe "#jobs" do
