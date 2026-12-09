@@ -1,0 +1,80 @@
+# Publishes the gem to RubyGems.org on every version tag push, then creates a
+# GitHub release for the tag.
+#
+# RubyGems.org authenticates this workflow through Trusted Publishing (OIDC),
+# configured on rubygems.org for this repository and the workflow file name
+# publish.yml.
+#
+# To release, bump the version in lib/cloudconvert/version.rb, commit, tag and
+# push the tag:
+#
+#   git commit -am "Bump version"
+#   git tag 1.2.3
+#   git push origin main 1.2.3
+#
+# Tags are plain version numbers without a "v" prefix. Pre-release versions
+# (e.g. 1.4.0.rc1) are published as pre-release gems and GitHub releases.
+
+name: Publish
+
+on:
+  push:
+    tags:
+      - '*.*.*'
+
+jobs:
+  publish:
+    name: Publish to RubyGems.org
+    runs-on: ubuntu-latest
+
+    permissions:
+      # Required to mint an OIDC token for Trusted Publishing.
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ruby
+          bundler-cache: true
+
+      - name: Check tag matches gem version
+        run: |
+          version=$(ruby -r ./lib/cloudconvert/version -e 'print CloudConvert::VERSION')
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match CloudConvert::VERSION $version"
+            exit 1
+          fi
+
+      - run: bundle exec rake spec:sandbox
+
+      - name: Configure RubyGems.org credentials
+        uses: rubygems/configure-rubygems-credentials@v2.2.0
+
+      - name: Publish
+        # Plain gem build/push instead of `rake release` (or rubygems/release-gem),
+        # which would create and push an extra "v"-prefixed git tag.
+        run: |
+          gem build cloudconvert.gemspec
+          gem push "cloudconvert-$GITHUB_REF_NAME.gem"
+
+  github-release:
+    name: Create GitHub release
+    # Only runs once the gem is on RubyGems.org.
+    needs: publish
+    runs-on: ubuntu-latest
+
+    permissions:
+      # Required to create the release. Kept out of the publish job.
+      contents: write
+
+    steps:
+      - name: Create release
+        run: |
+          flags=""
+          case "$GITHUB_REF_NAME" in *[a-zA-Z]*) flags="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes $flags
+        env:
+          GH_TOKEN: ${{ github.token }}
